@@ -1,38 +1,56 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
+import { forms, type Form, type InsertForm, type SearchFormsRequest } from "@shared/schema";
+import { db } from "./db";
+import { eq, ilike, and, or, desc } from "drizzle-orm";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getForms(params?: SearchFormsRequest): Promise<Form[]>;
+  getForm(id: number): Promise<Form | undefined>;
+  createForm(form: InsertForm): Promise<Form>;
+  getCategories(): Promise<string[]>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+export class DatabaseStorage implements IStorage {
+  async getForms(params?: SearchFormsRequest): Promise<Form[]> {
+    const conditions = [];
 
-  constructor() {
-    this.users = new Map();
+    if (params?.query) {
+      const search = `%${params.query}%`;
+      conditions.push(or(
+        ilike(forms.title, search),
+        ilike(forms.description, search)
+      ));
+    }
+
+    if (params?.category) {
+      conditions.push(eq(forms.category, params.category));
+    }
+
+    if (params?.state) {
+        // Simple state filter
+      conditions.push(or(eq(forms.state, params.state), eq(forms.state, "US"))); // Include federal
+    }
+
+    return await db.select()
+      .from(forms)
+      .where(and(...conditions))
+      .orderBy(desc(forms.createdAt));
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getForm(id: number): Promise<Form | undefined> {
+    const [form] = await db.select().from(forms).where(eq(forms.id, id));
+    return form;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async createForm(insertForm: InsertForm): Promise<Form> {
+    const [form] = await db.insert(forms).values(insertForm).returning();
+    return form;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async getCategories(): Promise<string[]> {
+      const results = await db.selectDistinct({ category: forms.category }).from(forms);
+      return results.map(r => r.category).sort();
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
